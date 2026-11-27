@@ -36,6 +36,27 @@ class SailModelState
 
     private final Map<int[], SavedInts> colours = new IdentityHashMap<>();
     private final Map<float[], SavedVertices> vertices = new IdentityHashMap<>();
+    private final Map<int[], boolean[]> tintMasks = new IdentityHashMap<>();
+
+    /**
+     * Which faces take the tint: every face the game draws (the see-through
+     * cloth and the solid flag). Worked out the first time a model is seen,
+     * before any edits, and kept by its colours.
+     */
+    boolean[] tintMask(Model m)
+    {
+        return tintMasks.computeIfAbsent(m.getFaceColors1(), k ->
+        {
+            byte[] alphas = m.getFaceTransparencies();
+            boolean[] tinted = new boolean[m.getFaceCount()];
+            for (int i = 0; alphas != null && i < tinted.length; i++)
+            {
+                int a = alphas[i] & 0xFF;
+                tinted[i] = a < 255;
+            }
+            return tinted;
+        });
+    }
 
     /** Writes the game's original colours back into the model and returns them. */
     int[] originalColours(int[] live)
@@ -99,5 +120,6 @@ class SailModelState
         restoreLive();
         colours.clear();
         vertices.clear();
+        tintMasks.clear();
     }
 }

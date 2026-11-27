@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import com.google.inject.Provides;
 import javax.inject.Inject;
 import javax.inject.Named;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,7 @@ import net.runelite.api.hooks.DrawCallbacks;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.callback.RenderCallback;
 import net.runelite.client.callback.RenderCallbackManager;
+import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -45,6 +47,8 @@ import net.runelite.client.ui.overlay.OverlayManager;
 public class GhostSailPlugin extends Plugin
 {
     private static final String SAIL_NAME = "Sails";
+    /** Lightness of the glow when the sail is tinted; bright, so the glow lights what it covers. */
+    private static final int TINT_GLOW_LUM = 100;
 
     @Inject
     private Client client;
@@ -65,10 +69,17 @@ public class GhostSailPlugin extends Plugin
     private SailGlowOverlay glowOverlay;
 
     @Inject
+    private GhostSailConfig config;
+
+    @Inject
     @Named("developerMode")
     private boolean developerMode;
 
     private final SailModelState modelState = new SailModelState();
+
+    /** Barrows purple-pink as Jagex hue (6 bits) and saturation (3 bits), placed as in a packed colour. */
+    private int barrowsHue = 60;
+    private int barrowsSat = 3;
 
     /** Every ghost sail in view being redrawn, keyed by the real sail object. */
     private final Map<GameObject, ActiveSail> sails = new IdentityHashMap<>();
@@ -90,6 +101,12 @@ public class GhostSailPlugin extends Plugin
             return !hiddenRenderables.contains(renderable);
         }
     };
+
+    @Provides
+    GhostSailConfig provideConfig(ConfigManager configManager)
+    {
+        return configManager.getConfig(GhostSailConfig.class);
+    }
 
     @Override
     protected void startUp()
@@ -120,6 +137,19 @@ public class GhostSailPlugin extends Plugin
     {
         DrawCallbacks dc = client.getDrawCallbacks();
         return dc != null && dc.getClass().getName().startsWith("rs117.") ? GhostSailStyle.HD : GhostSailStyle.STANDARD;
+    }
+
+    /** Hue and saturation bits to paint the cloth with, or -1 to keep the sail's own colours. */
+    int getTint()
+    {
+        return config.barrowsColour() ? (barrowsHue << 10) | (barrowsSat << 7) : -1;
+    }
+
+    /** The glow colour for a sail: the tint when one is set, otherwise the cloth's own colour. */
+    Color glowColour(ActiveSail active)
+    {
+        int tint = getTint();
+        return tint >= 0 ? jagexHslToColour(tint | TINT_GLOW_LUM) : active.getColour();
     }
 
     /** Ghost sails currently being redrawn, for the glow overlay. */
@@ -173,7 +203,7 @@ public class GhostSailPlugin extends Plugin
         // Halo layers first, outermost first, then the sail itself on top.
         for (int layer = GhostSailStyle.HALO_LAYERS; layer >= 0; layer--)
         {
-            GhostSailRenderer renderer = new GhostSailRenderer(sail, modelState, this::getStyle, layer);
+            GhostSailRenderer renderer = new GhostSailRenderer(sail, modelState, this::getStyle, this::getTint, layer);
             active.getRenderers().add(renderer);
             client.registerRuneLiteObject(renderer);
         }
@@ -351,6 +381,10 @@ public class GhostSailPlugin extends Plugin
         {
             tuneStyle(event.getArguments());
         }
+        else if ("ghosttint".equalsIgnoreCase(event.getCommand()))
+        {
+            tuneTint(event.getArguments());
+        }
     }
 
     /** Developer tuning: ::ghoststyle shows the current look, ::ghoststyle <name> <value> changes it. */
@@ -375,6 +409,26 @@ public class GhostSailPlugin extends Plugin
         }
         chat(style.toString());
         log.info("[ghoststyle] {}", style);
+    }
+
+    /** Developer tuning: ::ghosttint shows the Barrows hue and saturation, ::ghosttint <hue 0-63> <sat 0-7> changes them. */
+    private void tuneTint(String[] args)
+    {
+        if (args.length == 2)
+        {
+            try
+            {
+                barrowsHue = Math.max(0, Math.min(63, Integer.parseInt(args[0])));
+                barrowsSat = Math.max(0, Math.min(7, Integer.parseInt(args[1])));
+            }
+            catch (NumberFormatException e)
+            {
+                chat("Usage: ::ghosttint <hue 0-63> <sat 0-7>");
+                return;
+            }
+        }
+        Color c = jagexHslToColour((barrowsHue << 10) | (barrowsSat << 7) | TINT_GLOW_LUM);
+        chat(String.format("tint: hue=%d sat=%d (glow #%06X)", barrowsHue, barrowsSat, c.getRGB() & 0xFFFFFF));
     }
 
     private void chat(String msg)

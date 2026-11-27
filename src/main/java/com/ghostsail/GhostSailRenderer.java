@@ -1,5 +1,6 @@
 package com.ghostsail;
 
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import net.runelite.api.GameObject;
 import net.runelite.api.Model;
@@ -21,13 +22,16 @@ class GhostSailRenderer extends RuneLiteObjectController
     private final GameObject sail;
     private final SailModelState state;
     private final Supplier<GhostSailStyle> style;
+    /** Hue and saturation bits to paint the sail with, or -1 to keep the sail's own. */
+    private final IntSupplier tint;
     private final int layer;
 
-    GhostSailRenderer(GameObject sail, SailModelState state, Supplier<GhostSailStyle> style, int layer)
+    GhostSailRenderer(GameObject sail, SailModelState state, Supplier<GhostSailStyle> style, IntSupplier tint, int layer)
     {
         this.sail = sail;
         this.state = state;
         this.style = style;
+        this.tint = tint;
         this.layer = layer;
         setWorldView(sail.getWorldView().getId());
         setLocation(sail.getLocalLocation(), sail.getPlane());
@@ -44,20 +48,21 @@ class GhostSailRenderer extends RuneLiteObjectController
             return null;
         }
 
+        boolean[] tinted = state.tintMask(m);
         state.beginVertexEdit(m);
         if (layer == 0)
         {
-            styleSail(m);
+            styleSail(m, tinted);
         }
         else
         {
-            styleHalo(m);
+            styleHalo(m, tinted);
         }
         state.endVertexEdit(m);
         return m;
     }
 
-    private void styleSail(Model m)
+    private void styleSail(Model m, boolean[] tinted)
     {
         GhostSailStyle st = style.get();
         int extra = st.transparency;
@@ -77,6 +82,7 @@ class GhostSailRenderer extends RuneLiteObjectController
         }
 
         int boost = st.brightness + st.lumOffset();
+        int hueSat = tint.getAsInt();
         int[] c1 = m.getFaceColors1();
         int[] c2 = m.getFaceColors2();
         int[] c3 = m.getFaceColors3();
@@ -89,16 +95,17 @@ class GhostSailRenderer extends RuneLiteObjectController
             {
                 continue;
             }
-            c1[i] = shiftLum(o1[i], boost);
+            int faceTint = i < tinted.length && tinted[i] ? hueSat : -1;
+            c1[i] = recolour(o1[i], boost, faceTint);
             if (o3[i] != -1)
             {
-                c2[i] = shiftLum(o2[i], boost);
-                c3[i] = shiftLum(o3[i], boost);
+                c2[i] = recolour(o2[i], boost, faceTint);
+                c3[i] = recolour(o3[i], boost, faceTint);
             }
         }
     }
 
-    private void styleHalo(Model m)
+    private void styleHalo(Model m, boolean[] tinted)
     {
         GhostSailStyle st = style.get();
         int layers = GhostSailStyle.HALO_LAYERS;
@@ -118,6 +125,7 @@ class GhostSailRenderer extends RuneLiteObjectController
         int strength = st.haloStrength * (layers - layer + 1) / layers;
         int alpha = MAX_HALO_ALPHA - (MAX_HALO_ALPHA - 120) * strength / 100;
         int boost = st.brightness + st.lumOffset();
+        int hueSat = tint.getAsInt();
 
         for (int i = 0; i < n; i++)
         {
@@ -130,11 +138,12 @@ class GhostSailRenderer extends RuneLiteObjectController
             {
                 alphas[i] = (byte) alpha;
             }
-            c1[i] = shiftLum(o1[i], boost);
+            int faceTint = i < tinted.length && tinted[i] ? hueSat : -1;
+            c1[i] = recolour(o1[i], boost, faceTint);
             if (o3[i] != -1)
             {
-                c2[i] = shiftLum(o2[i], boost);
-                c3[i] = shiftLum(o3[i], boost);
+                c2[i] = recolour(o2[i], boost, faceTint);
+                c3[i] = recolour(o3[i], boost, faceTint);
             }
         }
     }
@@ -166,6 +175,16 @@ class GhostSailRenderer extends RuneLiteObjectController
             z[i] = cz + (z[i] - cz) * scale;
         }
         m.calculateBoundsCylinder();
+    }
+
+    /** Shifts a colour's lightness and, unless hueSat is -1, swaps its hue and saturation for hueSat's. */
+    private static int recolour(int hsl, int boost, int hueSat)
+    {
+        if (hueSat >= 0)
+        {
+            hsl = hueSat | (hsl & 0x7F);
+        }
+        return shiftLum(hsl, boost);
     }
 
     /** Shifts the lightness of a packed Jagex HSL colour, clamped to its range. */

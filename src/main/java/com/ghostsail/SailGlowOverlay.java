@@ -50,9 +50,10 @@ class SailGlowOverlay extends Overlay
     {
         for (ActiveSail active : plugin.getSails())
         {
-            if (active.getColour() != null)
+            Color colour = plugin.glowColour(active);
+            if (colour != null)
             {
-                drawGlow(g, active.getSail(), active.getColour());
+                drawGlow(g, active.getSail(), colour);
             }
         }
         return null;

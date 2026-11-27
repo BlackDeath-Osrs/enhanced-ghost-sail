@@ -124,7 +124,25 @@ class BoatScanner
             + " colors=" + histogram(colors, m.getFaceCount())
             + " c1=" + histogram(m.getFaceColors1(), m.getFaceCount())
             + " c3=" + histogram(m.getFaceColors3(), m.getFaceCount())
-            + " arrays=" + System.identityHashCode(m.getFaceColors1()) + "/" + System.identityHashCode(alphas);
+            + " arrays=" + System.identityHashCode(m.getFaceColors1()) + "/" + System.identityHashCode(alphas)
+            + " hueSatByAlpha=" + hueSatByAlpha(m);
+    }
+
+    /** For each transparency, how many faces have each hue/saturation (packed colour >> 7). */
+    private static String hueSatByAlpha(Model m)
+    {
+        byte[] alphas = m.getFaceTransparencies();
+        int[] c1 = m.getFaceColors1();
+        if (alphas == null || c1 == null)
+        {
+            return "null";
+        }
+        Map<Integer, Map<Integer, Integer>> h = new TreeMap<>();
+        for (int i = 0; i < Math.min(m.getFaceCount(), alphas.length); i++)
+        {
+            h.computeIfAbsent(alphas[i] & 0xFF, k -> new TreeMap<>()).merge(c1[i] >> 7, 1, Integer::sum);
+        }
+        return h.toString();
     }
 
     private static String histogram(byte[] values, int n)
